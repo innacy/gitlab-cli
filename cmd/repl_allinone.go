@@ -100,16 +100,8 @@ func (r *replState) handleShip(args []string) {
 	output.PrintURLOpen(ticketURL)
 
 	var hasDescription bool
-	if issue, err := r.provider.Issues().UpdateIssue(ticketProject, ticketIID, platform.UpdateIssueOptions{
-		AddLabels: []string{"In Progress"},
-	}); err != nil {
-		output.PrintWarning(fmt.Sprintf("Could not set 'In Progress' label: %v", err))
-		if fetched, fetchErr := r.provider.Issues().GetIssue(ticketProject, ticketIID); fetchErr == nil {
-			hasDescription = strings.TrimSpace(fetched.Description) != ""
-		}
-	} else {
-		output.PrintSuccess("Status → In Progress")
-		hasDescription = strings.TrimSpace(issue.Description) != ""
+	if fetched, err := r.provider.Issues().GetIssue(ticketProject, ticketIID); err == nil {
+		hasDescription = strings.TrimSpace(fetched.Description) != ""
 	}
 
 	folders := r.shipSelectFolders()
