@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	maxSuggestedLabels   = 3
+	maxSuggestedLabels   = 4 // one per labelScopes entry
 	labelDescCharLimit   = 4000
 	defaultNewLabelColor = "#428BCA"
 )
@@ -52,7 +52,8 @@ func parseLabelSuggestion(reply string, available []string) (labelSuggestion, er
 	out := labelSuggestion{Reason: strings.TrimSpace(raw.Reason)}
 	for _, want := range raw.Labels {
 		for _, have := range available {
-			if strings.EqualFold(strings.TrimSpace(want), have) && !slices.Contains(out.Labels, have) {
+			if strings.EqualFold(strings.TrimSpace(want), have) && !slices.Contains(out.Labels, have) &&
+				!scopeTaken(out.Labels, have) {
 				out.Labels = append(out.Labels, have)
 				break
 			}
@@ -69,6 +70,75 @@ func parseLabelSuggestion(reply string, available []string) (labelSuggestion, er
 		}
 	}
 	return out, nil
+}
+
+// labelScopes are the scoped-label families the AI may pick, one label each.
+// Workflow scopes (Status, Stage, Release) are left to people.
+var labelScopes = []struct{ scope, rule string }{
+	{"Type", "exactly ONE. Bug = defect in existing behaviour; Enhancement = improvement to existing behaviour; User-Story = new feature or task; POC = proof of concept; Requirement = requirement item; Testcase = writing or updating tests."},
+	{"Priority", "exactly ONE. Critical = outage, data loss, exploitable security hole or release blocker; High = broken feature or serious weakness without workaround; Medium = everything else (the default)."},
+	{"Security", "at most ONE, and ONLY if the issue is a security weakness (auth, secrets, injection, sandboxing, data exposure). The level mirrors the risk."},
+	{"Component", "at most ONE, only when the issue clearly belongs to a single area; omit it when unsure or cross-cutting."},
+}
+
+// labelScope returns the part before "::" ("" for unscoped labels).
+func labelScope(label string) string {
+	if s, _, ok := strings.Cut(label, "::"); ok {
+		return s
+	}
+	return ""
+}
+
+func scopeTaken(labels []string, label string) bool {
+	s := labelScope(label)
+	return s != "" && slices.ContainsFunc(labels, func(l string) bool { return strings.EqualFold(labelScope(l), s) })
+}
+
+// excludedScopedLabels are scoped labels that exist in GitLab but should never
+// be suggested by the AI.
+var excludedScopedLabels = []string{"Priority::Low"}
+
+func isExcludedScopedLabel(label string) bool {
+	return slices.ContainsFunc(excludedScopedLabels, func(ex string) bool {
+		return strings.EqualFold(label, ex)
+	})
+}
+
+// scopedLabels keeps the available labels that belong to labelScopes, grouped
+// by scope. Empty when the project has none (then the generic rules apply).
+func scopedLabels(available []string) map[string][]string {
+	out := map[string][]string{}
+	for _, l := range available {
+		if isExcludedScopedLabel(l) {
+			continue
+		}
+		for _, sc := range labelScopes {
+			if strings.EqualFold(labelScope(l), sc.scope) {
+				out[sc.scope] = append(out[sc.scope], l)
+			}
+		}
+	}
+	return out
+}
+
+// scopedLabelPrompt builds the rules and the grouped label list, only for the
+// scopes the project actually has and the ticket does not already carry.
+func scopedLabelPrompt(groups map[string][]string, current []string) (system, labels string) {
+	var rules, list strings.Builder
+	for _, sc := range labelScopes {
+		names := groups[sc.scope]
+		if len(names) == 0 || scopeTaken(current, sc.scope+"::") {
+			continue
+		}
+		fmt.Fprintf(&rules, "- %s: %s\n", sc.scope, sc.rule)
+		fmt.Fprintf(&list, "%s:\n  %s\n", sc.scope, strings.Join(names, "\n  "))
+	}
+	system = `You assign GitLab labels to issues. Reply with ONLY a JSON object:
+{"labels": ["..."], "reason": "..."}
+Pick labels copied EXACTLY from the available list, by these rules:
+` + rules.String() + `- Never invent labels; never pick two labels with the same "Scope::" prefix.
+- "reason": one short sentence explaining the type and priority choice.`
+	return system, list.String()
 }
 
 func labelSystemPrompt() string {
@@ -240,14 +310,37 @@ func (r *replState) suggestLabels(issue models.Issue, available []string) (label
 	if len(desc) > labelDescCharLimit {
 		desc = desc[:labelDescCharLimit]
 	}
-	prompt := fmt.Sprintf("Available labels:\n%s\n\nIssue title: %s\n\nIssue description:\n%s",
-		strings.Join(available, "\n"), issue.Title, desc)
+	system, list := labelSystemPrompt(), strings.Join(available, "\n")
+	groups := scopedLabels(available)
+	if len(groups) > 0 {
+		system, list = scopedLabelPrompt(groups, issue.Labels)
+		if list == "" {
+			return labelSuggestion{Reason: "All applicable label scopes are already set."}, nil
+		}
+		available = nil
+		for _, names := range groups {
+			available = append(available, names...)
+		}
+	}
+	current := "none"
+	if len(issue.Labels) > 0 {
+		current = strings.Join(issue.Labels, ", ")
+	}
+	prompt := fmt.Sprintf("Available labels:\n%s\nCurrent labels: %s\n\nIssue title: %s\n\nIssue description:\n%s",
+		list, current, issue.Title, desc)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	res, err := r.aiClient.Chat(ctx, labelSystemPrompt(), prompt)
+	res, err := r.aiClient.Chat(ctx, system, prompt)
 	if err != nil {
 		return labelSuggestion{}, err
 	}
-	return parseLabelSuggestion(res.Text, available)
+	sug, err := parseLabelSuggestion(res.Text, available)
+	if err != nil || len(groups) == 0 {
+		return sug, err
+	}
+	// Scoped mode: never replace a scope a person already set, never create labels.
+	sug.Labels = slices.DeleteFunc(sug.Labels, func(l string) bool { return scopeTaken(issue.Labels, l) })
+	sug.NewLabel = ""
+	return sug, nil
 }
