@@ -55,6 +55,10 @@ func setDefaultsOn(v *viper.Viper) {
 
 	v.SetDefault("issues.output.directory", "./.data")
 	v.SetDefault("issues.output.filename_pattern", "{project}_issues_{date}.md")
+	v.SetDefault("issues.fields", []string{
+		"id", "title", "description", "state", "labels", "assignee",
+		"created_at", "updated_at", "due_date", "milestone", "web_url",
+	})
 
 	v.SetDefault("other.directory", "./.data")
 

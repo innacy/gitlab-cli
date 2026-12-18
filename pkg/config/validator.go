@@ -92,9 +92,9 @@ func validateAI(cfg *AIConfig, r *ValidationResult) {
 	validateAIBaseURL("ai.anthropic.base_url", cfg.Anthropic.BaseURL, r)
 	validateAIBaseURL("ai.gemini.base_url", cfg.Gemini.BaseURL, r)
 	validateAIBaseURL("ai.nvidia.base_url", cfg.Nvidia.BaseURL, r)
-	supported := map[string]bool{"anthropic": true, "claude": true, "gemini": true, "google": true, "nvidia": true, "": true}
+	supported := map[string]bool{"anthropic": true, "claude": true, "gemini": true, "google": true, "nvidia": true, "claude-code": true, "claude_code": true, "": true}
 	if !supported[strings.ToLower(cfg.Provider)] {
-		r.Errors = append(r.Errors, fmt.Sprintf("ai.provider '%s' is not supported (use: anthropic, gemini, nvidia)", cfg.Provider))
+		r.Errors = append(r.Errors, fmt.Sprintf("ai.provider '%s' is not supported (use: anthropic, gemini, nvidia, claude-code)", cfg.Provider))
 	}
 }
 

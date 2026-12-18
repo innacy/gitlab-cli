@@ -62,11 +62,18 @@ type GitLabConfig struct {
 
 // AIConfig holds AI provider settings.
 type AIConfig struct {
-	Provider       string          `mapstructure:"provider" yaml:"provider"`
-	TimeoutSeconds int             `mapstructure:"timeout_seconds" yaml:"timeout_seconds"`
-	Anthropic      AnthropicConfig `mapstructure:"anthropic" yaml:"anthropic"`
-	Gemini         GeminiConfig    `mapstructure:"gemini" yaml:"gemini"`
-	Nvidia         NvidiaConfig    `mapstructure:"nvidia" yaml:"nvidia"`
+	Provider       string           `mapstructure:"provider" yaml:"provider"`
+	TimeoutSeconds int              `mapstructure:"timeout_seconds" yaml:"timeout_seconds"`
+	Anthropic      AnthropicConfig  `mapstructure:"anthropic" yaml:"anthropic"`
+	Gemini         GeminiConfig     `mapstructure:"gemini" yaml:"gemini"`
+	Nvidia         NvidiaConfig     `mapstructure:"nvidia" yaml:"nvidia"`
+	ClaudeCode     ClaudeCodeConfig `mapstructure:"claude_code" yaml:"claude_code"`
+}
+
+// ClaudeCodeConfig drives the local `claude` CLI; it needs no API key.
+type ClaudeCodeConfig struct {
+	Binary string `mapstructure:"binary" yaml:"binary"` // default "claude" on PATH
+	Model  string `mapstructure:"model" yaml:"model"`   // optional, e.g. "sonnet"
 }
 
 // NvidiaConfig holds NVIDIA NIM-specific settings.

@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -231,7 +232,7 @@ func (c *NvidiaClient) Chat(ctx context.Context, systemPrompt, userMessage strin
 			result.WriteString(choice.Message.Content)
 		}
 
-		text := result.String()
+		text := stripThinking(result.String())
 		if text == "" {
 			return ChatResult{}, fmt.Errorf("empty response from NVIDIA API")
 		}
@@ -241,4 +242,17 @@ func (c *NvidiaClient) Chat(ctx context.Context, systemPrompt, userMessage strin
 	}
 
 	return ChatResult{}, fmt.Errorf("NVIDIA API exhausted %d retries: %w", maxRetries, lastErr)
+}
+
+var thinkBlock = regexp.MustCompile(`(?s)<think>.*?</think>`)
+
+// stripThinking removes reasoning-model chain-of-thought from the answer:
+// closed <think> blocks, and anything before a stray </think> (some models
+// omit the opening tag).
+func stripThinking(s string) string {
+	s = thinkBlock.ReplaceAllString(s, "")
+	if i := strings.LastIndex(s, "</think>"); i >= 0 {
+		s = s[i+len("</think>"):]
+	}
+	return strings.TrimSpace(s)
 }

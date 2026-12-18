@@ -76,8 +76,12 @@ func (r *replState) ensureAI() error {
 			r.aiClient = primary
 		}
 
+	case "claude-code":
+		cfg := r.cfg.AI.ClaudeCode
+		r.aiClient = ai.NewClaudeCodeClient(cfg.Binary, cfg.Model, timeout)
+
 	default:
-		return fmt.Errorf("unknown AI provider: %q (supported: anthropic, gemini, nvidia)", r.cfg.AI.Provider)
+		return fmt.Errorf("unknown AI provider: %q (supported: anthropic, gemini, nvidia, claude-code)", r.cfg.AI.Provider)
 	}
 
 	return nil
@@ -115,7 +119,7 @@ func (r *replState) generateMRDescription(projectPath, sourceBranch, targetBranc
 	}
 
 	ctx := context.Background()
-	systemPrompt := "You are a helpful assistant that writes clear, professional merge request descriptions."
+	systemPrompt := "You are a senior engineer writing merge request descriptions for code reviewers. You are precise, concise and never speculate beyond the provided commits and diff. Follow the requested output structure exactly."
 
 	// Tier 1: Direct AI with full-diff prompt
 	if aiErr := r.ensureAI(); aiErr == nil {
@@ -140,7 +144,7 @@ func (r *replState) generateMRDescriptionFromCommits(sourceBranch, targetBranch 
 	}
 
 	ctx := context.Background()
-	systemPrompt := "You are a helpful assistant that writes clear, professional merge request descriptions."
+	systemPrompt := "You are a senior engineer writing merge request descriptions for code reviewers. You are precise, concise and never speculate beyond the provided commits and diff. Follow the requested output structure exactly."
 
 	// Tier 1: Direct AI with commit-based prompt
 	if aiErr := r.ensureAI(); aiErr == nil {

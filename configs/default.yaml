@@ -11,7 +11,7 @@ gitlab:
   # default_project: "group/my-project"
   # parent_folder: "/home/user/projects"   # folder containing multiple git repos (for all-in-one)
 
-# AI provider: "anthropic", "gemini", or "nvidia"
+# AI provider: "anthropic", "gemini", "nvidia", or "claude-code" (local claude CLI, no API key)
 ai:
   provider: "anthropic"
   timeout_seconds: 180       # HTTP timeout for AI API calls (default: 180)
@@ -41,6 +41,10 @@ ai:
     top_p: 0.95
     # enable_thinking: true    # sends chat_template_kwargs.enable_thinking to NIM API
     reasoning_budget: 16384  # optional: token budget for chain-of-thought (model-dependent)
+
+  claude_code:               # uses your Claude Code login via `claude -p`
+    # binary: "claude"       # path to the CLI if not on PATH
+    # model: "sonnet"        # optional: sonnet, opus, haiku or a full model id
 
 # Review template sections used by mr-review
 review:

@@ -69,13 +69,31 @@ func BuildMRDescriptionPrompt(sourceBranch, targetBranch string, commitMessages 
 	for _, msg := range commitMessages {
 		sb.WriteString(fmt.Sprintf("- %s\n", msg))
 	}
-	sb.WriteString("\nWrite a clear, professional MR description that:\n")
-	sb.WriteString("1. Summarizes what changes are being made\n")
-	sb.WriteString("2. Explains the purpose/motivation\n")
-	sb.WriteString("3. Lists key changes as bullet points\n")
-	sb.WriteString("\nOutput only the description text, no additional formatting or headings.\n")
+	sb.WriteString("\nOnly commit messages are available (no diff): do not invent details they do not state.\n\n")
+	sb.WriteString(mrDescriptionFormat)
 	return sb.String()
 }
+
+// mrDescriptionFormat is the output contract shared by both MR description prompts.
+const mrDescriptionFormat = `Write the merge request description in markdown using exactly this structure:
+
+## Summary
+1-3 sentences: what changes and why. Lead with the user-visible or operational effect, not the file list.
+
+## Changes
+- One bullet per logical change (group related files). Name the concrete function, endpoint, config key or behaviour. Max 8 bullets.
+
+## Testing
+- How the change is verified (tests added/updated, manual steps). If nothing in the input shows testing, write "- Not covered by this change".
+
+## Breaking changes
+- Only include this section if there are API, config, schema or behaviour changes that need migration. Otherwise omit the heading entirely.
+
+Rules:
+- Be specific and factual; use only what the commits and diff show.
+- No filler ("This MR...", "In conclusion"), no restating the branch names, no emojis.
+- Output only the description, starting with "## Summary". No preamble, no reasoning, no code fences around the whole answer.
+`
 
 // BuildMRDescriptionPromptFull constructs a richer prompt using full diff metadata.
 func BuildMRDescriptionPromptFull(sourceBranch, targetBranch string, diff *models.DiffResult) string {
@@ -119,11 +137,7 @@ func BuildMRDescriptionPromptFull(sourceBranch, targetBranch string, diff *model
 		sb.WriteString("\n```\n\n")
 	}
 
-	sb.WriteString("Write a clear MR description that:\n")
-	sb.WriteString("1. Has a brief summary of what changes are being made and why\n")
-	sb.WriteString("2. Lists key changes as bullet points\n")
-	sb.WriteString("3. Notes any breaking changes or migration steps if apparent\n")
-	sb.WriteString("\nOutput only the description text in markdown. No meta-commentary.\n")
+	sb.WriteString(mrDescriptionFormat)
 	return sb.String()
 }
 
@@ -308,7 +322,11 @@ func BuildMultiMRTicketContentPrompt(entries []MRDiffEntry, template string) str
 	sb.WriteString("Everything after the first line is the ticket description in markdown.\n")
 	sb.WriteString("Follow the template structure below. Replace ALL placeholder/example text with actual diff-derived content.\n")
 	sb.WriteString("Organize the Scope section by repository — one sub-section per repo listing what is being changed there.\n")
-	sb.WriteString("Derive ALL content ONLY from the code diffs above — do NOT invent context.\n\n")
+	sb.WriteString("Derive ALL content ONLY from the code diffs above — do NOT invent context.\n")
+	sb.WriteString("Title rules: max 80 characters, states what the change does, no ticket number, no \"Title:\" prefix, no quotes.\n")
+	sb.WriteString("If the diffs give nothing for a template section, write \"Not covered by this change\" instead of guessing.\n")
+	sb.WriteString("Be specific (name functions, endpoints, config keys) and factual. No filler, no emojis.\n")
+	sb.WriteString("Output only the ticket: start directly with the title line. No preamble, no reasoning, no code fences around the answer.\n\n")
 	sb.WriteString("Template:\n")
 	sb.WriteString(template)
 	sb.WriteString("\n")

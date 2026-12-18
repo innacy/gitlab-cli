@@ -31,6 +31,10 @@ func (c *AIConfig) Resolve() ResolvedAI {
 	case "nvidia":
 		r = ResolvedAI{Provider: "nvidia", Label: "NVIDIA NIM", Model: c.Nvidia.Model, KeyEnv: c.Nvidia.APIKeyEnv}
 		key = c.Nvidia.APIKey
+	case "claude-code", "claude_code":
+		// ponytail: no key; mark it set so doctor/config don't report a missing key
+		return ResolvedAI{Provider: "claude-code", Label: "Claude Code (local CLI)", Model: c.ClaudeCode.Model,
+			APIKey: "local-login", KeySource: "claude CLI login"}
 	default:
 		return ResolvedAI{Label: c.Provider}
 	}
