@@ -142,7 +142,7 @@ func (r *replState) refreshCache() {
 
 func (r *replState) refreshCacheWithLimit(limit int) {
 	r.cacheMu.RLock()
-	prov, gen, since := r.provider, r.cacheGen, r.lastRefreshTime
+	prov, gen, since, team := r.provider, r.cacheGen, r.lastRefreshTime, strings.TrimSpace(r.activeTeam)
 	r.cacheMu.RUnlock()
 	if prov == nil {
 		return
@@ -151,6 +151,25 @@ func (r *replState) refreshCacheWithLimit(limit int) {
 	var projects []models.ProjectInfo
 	var err error
 
+	// Team set: fetch only its group (~2s vs ~55s for every membership).
+	// Any error (e.g. the team is not a group path) falls back to the full
+	// listing below; filterByTeam runs on both, so the cache is the same.
+	if team != "" {
+		projects, err = prov.Repos().ListTeamProjects(team, since, limit)
+	}
+	if team == "" || err != nil {
+		projects, err = r.listMembershipProjects(prov, since, limit)
+	}
+	if err != nil {
+		return
+	}
+	r.storeProjects(gen, projects)
+}
+
+// listMembershipProjects is the original listing over all memberships.
+func (r *replState) listMembershipProjects(prov platform.Provider, since time.Time, limit int) ([]models.ProjectInfo, error) {
+	var projects []models.ProjectInfo
+	var err error
 	if since.IsZero() {
 		if limit > 0 {
 			projects, err = prov.Repos().ListRecentProjects(limit)
@@ -160,10 +179,12 @@ func (r *replState) refreshCacheWithLimit(limit int) {
 	} else {
 		projects, err = prov.Repos().ListProjectsSince(since, 1)
 	}
-	if err != nil {
-		return
-	}
+	return projects, err
+}
 
+// storeProjects writes a fetch into the cache unless the team or environment
+// changed meanwhile (gen mismatch).
+func (r *replState) storeProjects(gen int, projects []models.ProjectInfo) {
 	r.cacheMu.Lock()
 	if gen != r.cacheGen {
 		// Team or environment switched while we were fetching.
@@ -278,9 +299,24 @@ func (r *replState) smartRefresh() {
 }
 
 func (r *replState) resolveProject(input string) string {
+	// Fast path: an exact full path ("group/project") is checked with one
+	// lookup instead of waiting for the full project list. A miss (typo,
+	// renamed, archived) falls through to the fuzzy search below.
+	if strings.Contains(input, "/") && r.provider != nil {
+		if path, err := r.provider.Repos().ProjectPath(strings.Trim(input, "/ ")); err == nil {
+			return path
+		}
+	}
+
 	// Search all projects: the startup cache only holds the most recent few.
 	cache := r.ensureFullCache()
 	path, others, fuzzy := matchProject(cache, input)
+	if path == "" && strings.Contains(input, "/") {
+		// Full path not found: try by project name (last segment).
+		name := input[strings.LastIndex(strings.TrimRight(input, "/"), "/")+1:]
+		path, others, _ = matchProject(cache, strings.TrimRight(name, "/"))
+		fuzzy = true
+	}
 	if path == "" {
 		return input
 	}

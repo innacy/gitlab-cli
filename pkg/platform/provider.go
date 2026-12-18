@@ -95,6 +95,12 @@ type IssueService interface {
 	SearchIssues(project, query string) ([]models.Issue, error)
 
 	ListRelatedMergeRequests(project string, issueIID int) ([]models.MRListItem, error)
+
+	// Planning: active milestones and open iterations visible to the project
+	// (its own plus ancestor groups'), and setting an issue's iteration.
+	ListActiveMilestones(project string) ([]models.DatedPeriod, error)
+	ListOpenIterations(project string) ([]models.DatedPeriod, error)
+	SetIssueIteration(project string, issueIID, iterationID int) error
 }
 
 type UpdateIssueOptions struct {
@@ -106,12 +112,19 @@ type UpdateIssueOptions struct {
 	Assignee     *string
 	AssigneeID   *int
 	Milestone    *string
+	MilestoneID  *int
 }
 
 type RepoService interface {
 	ListProjects() ([]models.ProjectInfo, error)
 	ListRecentProjects(limit int) ([]models.ProjectInfo, error)
 	ListProjectsSince(since time.Time, maxPages int) ([]models.ProjectInfo, error)
+	// ListTeamProjects lists only the team group's projects (and subgroups');
+	// limit > 0 caps the count, a non-zero since returns only newer activity.
+	ListTeamProjects(team string, since time.Time, limit int) ([]models.ProjectInfo, error)
+	// ProjectPath looks up one project by full path and returns its canonical
+	// path_with_namespace; an error when it does not exist or is archived.
+	ProjectPath(project string) (string, error)
 	ListBranches(project string, limit int) ([]models.BranchInfo, error)
 	ListActiveBranches(project string, limit int) ([]models.BranchInfo, error)
 	ListMergedBranches(project string) ([]models.BranchInfo, error)

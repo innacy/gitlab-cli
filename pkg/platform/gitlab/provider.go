@@ -390,6 +390,9 @@ func (s *issueService) UpdateIssue(project string, issueIID int, opts platform.U
 	if opts.AssigneeID != nil {
 		updateOpts.AssigneeIDs = &[]int{*opts.AssigneeID}
 	}
+	if opts.MilestoneID != nil {
+		updateOpts.MilestoneID = opts.MilestoneID
+	}
 	issue, _, err := api.Issues.UpdateIssue(proj.ID, issueIID, updateOpts)
 	if err != nil {
 		return nil, utils.NewGitLabError(fmt.Sprintf("failed to update issue #%d", issueIID), err)
@@ -525,7 +528,12 @@ func convertGitLabIssue(issue *gogitlab.Issue) models.Issue {
 	if issue.DueDate != nil {
 		dueDate = issue.DueDate.String()
 	}
+	iterationID := 0
+	if issue.Iteration != nil {
+		iterationID = issue.Iteration.ID
+	}
 	i := models.Issue{
+		IterationID: iterationID,
 		ID:          issue.ID,
 		IID:         issue.IID,
 		ProjectID:   issue.ProjectID,
@@ -566,6 +574,18 @@ func (s *repoService) ListRecentProjects(limit int) ([]models.ProjectInfo, error
 
 func (s *repoService) ListProjectsSince(since time.Time, maxPages int) ([]models.ProjectInfo, error) {
 	return s.p.client.ListProjectsSince(since, maxPages)
+}
+
+func (s *repoService) ListTeamProjects(team string, since time.Time, limit int) ([]models.ProjectInfo, error) {
+	return s.p.client.ListGroupProjects(team, since, limit)
+}
+
+func (s *repoService) ProjectPath(project string) (string, error) {
+	p, err := rawgitlab.FindProject(s.p.client.API(), project)
+	if err != nil {
+		return "", err
+	}
+	return p.PathWithNamespace, nil
 }
 
 func (s *repoService) ListBranches(project string, limit int) ([]models.BranchInfo, error) {
@@ -802,4 +822,76 @@ func (s *epicService) CreateGroupEpic(groupPath, title, desc string) (*models.Ep
 		WebURL:  epic.WebURL,
 		GroupID: epic.GroupID,
 	}, nil
+}
+
+func isoTime(t *gogitlab.ISOTime) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return time.Time(*t)
+}
+
+func (s *issueService) ListActiveMilestones(project string) ([]models.DatedPeriod, error) {
+	api := s.p.client.API()
+	proj, err := rawgitlab.FindProject(api, project)
+	if err != nil {
+		return nil, err
+	}
+	opts := &gogitlab.ListMilestonesOptions{
+		State:                   gogitlab.Ptr("active"),
+		IncludeParentMilestones: gogitlab.Ptr(true),
+		ListOptions:             gogitlab.ListOptions{PerPage: 100},
+	}
+	items, _, err := api.Milestones.ListMilestones(proj.ID, opts)
+	if err != nil {
+		return nil, utils.NewGitLabError(fmt.Sprintf("failed to list milestones for '%s'", project), err)
+	}
+	out := make([]models.DatedPeriod, 0, len(items))
+	for _, m := range items {
+		out = append(out, models.DatedPeriod{ID: m.ID, Title: m.Title, Start: isoTime(m.StartDate), Due: isoTime(m.DueDate)})
+	}
+	return out, nil
+}
+
+func (s *issueService) ListOpenIterations(project string) ([]models.DatedPeriod, error) {
+	api := s.p.client.API()
+	proj, err := rawgitlab.FindProject(api, project)
+	if err != nil {
+		return nil, err
+	}
+	opts := &gogitlab.ListProjectIterationsOptions{
+		State:            gogitlab.Ptr("opened"), // upcoming + current
+		IncludeAncestors: gogitlab.Ptr(true),
+		ListOptions:      gogitlab.ListOptions{PerPage: 100},
+	}
+	items, _, err := api.ProjectIterations.ListProjectIterations(proj.ID, opts)
+	if err != nil {
+		return nil, utils.NewGitLabError(fmt.Sprintf("failed to list iterations for '%s'", project), err)
+	}
+	out := make([]models.DatedPeriod, 0, len(items))
+	for _, it := range items {
+		out = append(out, models.DatedPeriod{ID: it.ID, Title: it.Title, Start: isoTime(it.StartDate), Due: isoTime(it.DueDate)})
+	}
+	return out, nil
+}
+
+// SetIssueIteration uses the /iteration quick action: the REST issue update
+// has no iteration field. A note holding only a quick action is not kept as a
+// comment; GitLab records just the iteration change.
+func (s *issueService) SetIssueIteration(project string, issueIID, iterationID int) error {
+	api := s.p.client.API()
+	proj, err := rawgitlab.FindProject(api, project)
+	if err != nil {
+		return err
+	}
+	body := fmt.Sprintf("/iteration *iteration:%d", iterationID)
+	if _, _, err := api.Notes.CreateIssueNote(proj.ID, issueIID, &gogitlab.CreateIssueNoteOptions{Body: &body}); err != nil {
+		// Older GitLab answers 400 "commands_only" for a note that was all
+		// quick actions (newer answers 202); the command still ran.
+		if e := strings.ToLower(err.Error()); strings.Contains(e, "commands only") || strings.Contains(e, "commands_only") {
+			return nil
+		}
+		return utils.NewGitLabError(fmt.Sprintf("failed to set iteration on issue #%d", issueIID), err)
+	}
+	return nil
 }

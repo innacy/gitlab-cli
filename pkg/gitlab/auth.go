@@ -176,3 +176,52 @@ func (c *Client) listProjectsOpts(since *time.Time, maxPages int) ([]models.Proj
 
 	return result, nil
 }
+
+// ListGroupProjects lists the projects of a group and its subgroups, most
+// recent activity first, in GitLab's light "simple" form (much faster than a
+// full membership listing). limit > 0 stops after that many projects; a
+// non-zero since stops at the first project not active after it.
+func (c *Client) ListGroupProjects(group string, since time.Time, limit int) ([]models.ProjectInfo, error) {
+	opts := &gogitlab.ListGroupProjectsOptions{
+		IncludeSubGroups: gogitlab.Ptr(true),
+		Simple:           gogitlab.Ptr(true),
+		Archived:         gogitlab.Ptr(false),
+		OrderBy:          gogitlab.Ptr("last_activity_at"),
+		Sort:             gogitlab.Ptr("desc"),
+		ListOptions:      gogitlab.ListOptions{PerPage: 100, Page: 1},
+	}
+	if limit > 0 && limit < 100 {
+		opts.PerPage = limit
+	}
+	var result []models.ProjectInfo
+	for {
+		projects, resp, err := c.api.Groups.ListGroupProjects(group, opts)
+		if err != nil {
+			return nil, utils.NewGitLabError(fmt.Sprintf("failed to list projects of group '%s'", group), err)
+		}
+		for _, p := range projects {
+			if !since.IsZero() && (p.LastActivityAt == nil || !p.LastActivityAt.After(since)) {
+				return result, nil // sorted newest first: the rest are older too
+			}
+			info := models.ProjectInfo{
+				ID:            p.ID,
+				Name:          p.Name,
+				Path:          p.PathWithNamespace,
+				Description:   p.Description,
+				WebURL:        p.WebURL,
+				DefaultBranch: p.DefaultBranch,
+			}
+			if p.LastActivityAt != nil {
+				info.LastActivity = *p.LastActivityAt
+			}
+			result = append(result, info)
+			if limit > 0 && len(result) >= limit {
+				return result, nil
+			}
+		}
+		if resp.NextPage == 0 {
+			return result, nil
+		}
+		opts.Page = resp.NextPage
+	}
+}

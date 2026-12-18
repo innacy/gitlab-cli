@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +18,11 @@ type mockRepoService struct {
 	listRecentProjectsCalls int
 	lastRecentLimit         int
 	projects                []models.ProjectInfo
+	listTeamCalls           int
+	teamProjects            []models.ProjectInfo
+	teamErr                 error
+	existing                map[string]string // lower-case path -> canonical
+	projectPathCalls        int
 }
 
 func (m *mockRepoService) ListProjects() ([]models.ProjectInfo, error) {
@@ -34,6 +41,25 @@ func (m *mockRepoService) ListRecentProjects(limit int) ([]models.ProjectInfo, e
 
 func (m *mockRepoService) ListProjectsSince(_ time.Time, _ int) ([]models.ProjectInfo, error) {
 	return nil, nil
+}
+
+func (m *mockRepoService) ProjectPath(project string) (string, error) {
+	m.projectPathCalls++
+	if canonical, ok := m.existing[strings.ToLower(project)]; ok {
+		return canonical, nil
+	}
+	return "", errors.New("404 Project Not Found")
+}
+
+func (m *mockRepoService) ListTeamProjects(_ string, _ time.Time, limit int) ([]models.ProjectInfo, error) {
+	m.listTeamCalls++
+	if m.teamErr != nil {
+		return nil, m.teamErr
+	}
+	if limit > 0 && limit < len(m.teamProjects) {
+		return m.teamProjects[:limit], nil
+	}
+	return m.teamProjects, nil
 }
 
 func (m *mockRepoService) ListBranches(_ string, _ int) ([]models.BranchInfo, error) {
@@ -208,5 +234,62 @@ func TestMatchProjectPrefersShortestPathAmongSameName(t *testing.T) {
 	}
 	if path, _, _ := matchProject(cache, "nope"); path != "" {
 		t.Fatalf("no match: got %q", path)
+	}
+}
+
+func TestRefreshCache_TeamUsesGroupListing(t *testing.T) {
+	repos := &mockRepoService{projects: makeTestProjects(30), teamProjects: makeTestProjects(4)}
+	r := newTestReplState(repos)
+	r.activeTeam = "team"
+	r.refreshCacheWithLimit(0)
+	if repos.listTeamCalls != 1 || repos.listProjectsCalls != 0 {
+		t.Fatalf("team listing calls=%d, membership calls=%d; want 1 and 0", repos.listTeamCalls, repos.listProjectsCalls)
+	}
+	if got := len(r.projectCache); got != 4 {
+		t.Errorf("cache has %d projects, want 4", got)
+	}
+}
+
+func TestRefreshCache_TeamErrorFallsBackToMembership(t *testing.T) {
+	repos := &mockRepoService{projects: makeTestProjects(30), teamErr: errors.New("404 Group Not Found")}
+	r := newTestReplState(repos)
+	r.activeTeam = "team"
+	r.refreshCacheWithLimit(0)
+	if repos.listProjectsCalls != 1 {
+		t.Fatalf("expected fallback to membership listing, calls=%d", repos.listProjectsCalls)
+	}
+	if got := len(r.projectCache); got != 30 {
+		t.Errorf("cache has %d projects, want 30", got)
+	}
+}
+
+func TestResolveProject(t *testing.T) {
+	repos := &mockRepoService{
+		projects: makeTestProjects(3), // team/project-1..3
+		existing: map[string]string{"cnips/issues": "cnips/issues"},
+	}
+	r := newTestReplState(repos)
+	r.lastRefreshTime = time.Now() // cache counts as loaded; ensureFullCache won't refetch below the limit check
+
+	// 1. exact full path that exists: one lookup, no full project list
+	if got := r.resolveProject("cnips/issues"); got != "cnips/issues" {
+		t.Errorf("existing full path: got %q", got)
+	}
+	if repos.listProjectsCalls != 0 {
+		t.Errorf("existing full path must not load the full list, calls=%d", repos.listProjectsCalls)
+	}
+
+	// 2. full path that does not exist: falls back to fuzzy search by name
+	if got := r.resolveProject("old-group/project-2"); got != "team/project-2" {
+		t.Errorf("missing full path should fuzzy-resolve to team/project-2, got %q", got)
+	}
+
+	// 3. bare name: no single-project lookup, fuzzy search as before
+	before := repos.projectPathCalls
+	if got := r.resolveProject("project-3"); got != "team/project-3" {
+		t.Errorf("bare name: got %q", got)
+	}
+	if repos.projectPathCalls != before {
+		t.Error("bare name must not trigger a full-path lookup")
 	}
 }

@@ -28,11 +28,20 @@ type Issue struct {
 	Author      string    `json:"author"`
 	AuthorID    int       `json:"author_id"`
 	Milestone   string    `json:"milestone"`
+	IterationID int       `json:"iteration_id,omitempty"` // 0 = no iteration
 	DueDate     string    `json:"due_date"`
 	WebURL      string    `json:"web_url"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	ClosedAt    time.Time `json:"closed_at,omitempty"`
+}
+
+// DatedPeriod is a milestone or iteration with its date window.
+type DatedPeriod struct {
+	ID    int
+	Title string // iterations may be untitled
+	Start time.Time
+	Due   time.Time
 }
 
 // IssueListResult holds the result of listing issues.
