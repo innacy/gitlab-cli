@@ -127,6 +127,7 @@ func (r *replState) createNewTicket(project, title, description string) {
 
 	r.recordEffect(audit.CategoryTicketCreated)
 	output.PrintSuccess(fmt.Sprintf("Ticket #%d created: %s", issue.IID, issue.Title))
+	r.ensurePlanning(project, issue)
 	output.PrintURLOpen(issue.WebURL)
 	r.refreshCacheAsync()
 }
@@ -151,6 +152,7 @@ func (r *replState) updateExistingTicket(project, description string) {
 	}
 
 	output.PrintSuccess(fmt.Sprintf("Ticket #%d updated: %s", updated.IID, updated.Title))
+	r.ensurePlanning(project, updated)
 	output.PrintURLOpen(updated.WebURL)
 }
 
@@ -322,6 +324,7 @@ func (r *replState) handleTicketDescribe(args []string) {
 	}
 
 	output.PrintSuccess(fmt.Sprintf("Ticket #%d updated: %s", updated.IID, updated.Title))
+	r.ensurePlanning(project, updated)
 	output.PrintURLOpen(updated.WebURL)
 }
 

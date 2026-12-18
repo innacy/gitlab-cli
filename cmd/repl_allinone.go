@@ -65,8 +65,9 @@ func (r *replState) createEmptyTicket(project string) (*models.Issue, error) {
 	s.Stop()
 	if err != nil {
 		output.PrintWarning(fmt.Sprintf("Ticket created but assignment failed: %v", err))
-		return issue, nil
+		updated = issue
 	}
+	r.ensurePlanning(project, updated)
 	return updated, nil
 }
 
@@ -384,14 +385,18 @@ func (r *replState) shipProcessFolder(folder string, ticketIID int, ticketURL st
 
 func (r *replState) generateShortCommitMsg(folder, ticketURL string) string {
 	diffStat, _ := runGitCmd(folder, "diff", "--cached", "--stat")
-	diffOut, _ := runGitCmd(folder, "diff", "--cached")
 
 	if err := r.ensureAI(); err == nil {
-		if len(diffOut) > 10000 {
-			diffOut = diffOut[:10000] + "\n... [truncated]"
-		}
+		numstat, _ := runGitCmd(folder, "diff", "--cached", "--numstat")
+		diffOut := selectCommitDiff(parseNumstat(numstat), r.cfg.Review.Filters.ExcludeFiles,
+			func(path string) string {
+				d, _ := runGitCmd(folder, "diff", "--cached", "--", path)
+				return d
+			}, commitDiffBudget)
 
 		prompt := fmt.Sprintf(`Analyze the git diff below and write a commit subject line (10 words max).
+Describe the main behavioural change (what it fixes or enables), not the list of files.
+Source files are shown first; tests and the "Also changed" list are supporting context.
 
 Rules — strictly follow ALL of these:
 - Use imperative mood (as if giving a command): "Add", "Fix", "Update", "Remove", "Correct", "Resolve"
@@ -425,7 +430,8 @@ Diff:
 			prompt)
 		if err == nil {
 			summary := strings.TrimSpace(chatResult.Text)
-			summary = strings.Trim(summary, "`\"'")
+			summary, _, _ = strings.Cut(summary, "\n") // a chatty reply still yields its subject line
+			summary = strings.Trim(strings.TrimSpace(summary), "`\"'")
 			summary = strings.TrimSuffix(summary, ".")
 			for _, prefix := range []string{"fix:", "feat:", "chore:", "refactor:", "Fix:", "Feat:"} {
 				summary = strings.TrimPrefix(summary, prefix)
@@ -518,6 +524,7 @@ func (r *replState) shipUpdateTicketDesc(project string, ticketIID int) {
 			diffErrors = append(diffErrors, fmt.Sprintf("!%d: %v", mr.IID, err))
 			continue
 		}
+		selectMRDiff(diff, r.cfg.Review.Filters.ExcludeFiles)
 		entries = append(entries, ai.MRDiffEntry{
 			RepoName:     extractRepoName(mr.WebURL),
 			MRURL:        mr.WebURL,
@@ -573,25 +580,12 @@ func (r *replState) shipUpdateTicketDesc(project string, ticketIID int) {
 		return
 	}
 
-	response := chatResult.Text
-
-	title, description := parseContentResponse(response)
-
-	s = output.NewLoader(fmt.Sprintf(" Updating ticket #%d...", ticketIID))
-	s.Start()
-	updated, err := r.provider.Issues().UpdateIssue(project, ticketIID, platform.UpdateIssueOptions{
-		Title:       &title,
-		Description: &description,
-	})
-	s.Stop()
-
-	if err != nil {
-		output.PrintError(fmt.Sprintf("Failed to update ticket: %v", err))
+	title, description := parseContentResponse(cleanTicketReply(chatResult.Text))
+	if title == "" || description == "" {
+		output.PrintError("AI returned no usable title/description; ticket not updated.")
 		return
 	}
-
-	output.PrintSuccess(fmt.Sprintf("Ticket #%d updated: %s", updated.IID, updated.Title))
-	output.PrintURLOpen(updated.WebURL)
+	r.shipApplyTicketUpdate(project, ticketIID, title, description)
 }
 
 // ─── Git Helpers ─────────────────────────────────────────────────────────────

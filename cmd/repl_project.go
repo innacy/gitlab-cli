@@ -278,6 +278,7 @@ func (r *replState) handleTicketOpen(args []string) {
 	} else {
 		output.PrintSuccess(fmt.Sprintf("Label: %s", strings.Join(createLabels, ", ")))
 	}
+	r.ensurePlanning(project, issue)
 	output.PrintURLOpen(issue.WebURL)
 
 	r.refreshCacheAsync()
@@ -382,6 +383,7 @@ func (r *replState) handleTicketUpdate(args []string) {
 		return
 	}
 	output.PrintSuccess(fmt.Sprintf("Ticket #%d updated: %s", issue.IID, issue.Title))
+	r.ensurePlanning(project, issue)
 }
 
 // ─── Ticket Search ───────────────────────────────────────────────────────────
